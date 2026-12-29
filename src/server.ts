@@ -17,7 +17,7 @@ export const redis = createClient({
   url: process.env.REDIS_URL,
 });
 
-// 1. Redis Sliding-Window Rate Limiter (Max 10 requests/min per sender)
+//  Redis Sliding Window Rate Limiter
 async function rateLimiter(req: Request, res: Response, next: NextFunction) {
   const key = `rate_limit:${req.body.senderId || req.ip}`;
   const requests = await redis.incr(key);
@@ -29,46 +29,40 @@ async function rateLimiter(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-// 2. Idempotency Middleware (Prevents duplicate charges on retries)
+// Idempotency Middleware (Prevents duplicate charges on retries)
 async function idempotencyMiddleware(req: Request, res: Response, next: NextFunction) {
   const idemKey = req.header('Idempotency-Key');
   if (!idemKey) {
     return res.status(400).json({ error: 'Idempotency-Key header is required' });
   }
-
   const cachedResponse = await redis.get(`idem:${idemKey}`);
   if (cachedResponse) {
     return res.status(200).json({ ...JSON.parse(cachedResponse), idempotentReplay: true });
   }
-
   (req as any).idemKey = idemKey;
   next();
 }
 
-// 3. GET Wallet Balance (Read-Through Redis Cache with 30s TTL)
+// GET Wallet Balance
 app.get('/api/wallets/:userId', async (req: Request, res: Response) => {
   const { userId } = req.params;
   const cacheKey = `wallet:${userId}`;
-
   const cached = await redis.get(cacheKey);
   if (cached) {
     return res.json({ ...JSON.parse(cached), source: 'redis_cache' });
   }
-
   const result = await pool.query('SELECT user_id, balance FROM wallets WHERE user_id = $1', [userId]);
   if (result.rows.length === 0) {
     return res.status(404).json({ error: 'Wallet not found' });
   }
-
   await redis.setEx(cacheKey, 30, JSON.stringify(result.rows[0]));
   res.json({ ...result.rows[0], source: 'postgres_db' });
 });
 
-// 4. POST Concurrency-Safe Wallet Transfer
+// POST Concurrency Safe Wallet Transfer
 app.post('/api/transfer', rateLimiter, idempotencyMiddleware, async (req: Request, res: Response) => {
   const { senderId, receiverId, amount } = req.body;
   const idemKey = (req as any).idemKey;
-
   if (!senderId || !receiverId || senderId === receiverId || !amount || Number(amount) <= 0) {
     return res.status(400).json({ error: 'Invalid transfer request parameters' });
   }
