@@ -43,6 +43,17 @@ async function idempotencyMiddleware(req: Request, res: Response, next: NextFunc
   next();
 }
 
+app.get('/', (_req: Request, res: Response) => {
+  res.json({
+    service: 'PayFlow Idempotent Payment & Wallet Ledger API',
+    status: 'LIVE',
+    endpoints: {
+      checkWallet: 'GET /api/wallets/user_1',
+      transferFunds: 'POST /api/transfer (Requires Idempotency-Key header)',
+    },
+  });
+});
+
 // GET Wallet Balance
 app.get('/api/wallets/:userId', async (req: Request, res: Response) => {
   const { userId } = req.params;
@@ -106,8 +117,10 @@ app.post('/api/transfer', rateLimiter, idempotencyMiddleware, async (req: Reques
   }
 });
 
+const PORT = process.env.PORT || 3000;
 if (require.main === module) {
   redis.connect().then(() => {
-    app.listen(3000, () => console.log('🚀 PayFlow Ledger API running on http://localhost:3000'));
+    app.listen(PORT, () => console.log(` PayFlow Ledger API running on port ${PORT}`));
   });
 }
+
